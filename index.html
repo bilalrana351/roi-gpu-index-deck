@@ -141,16 +141,25 @@ input[type=range]{width:100%;accent-color:#000}
       <div class="big">13.95 <small>ms repair</small></div>
       <div class="big" style="margin-top:8px">24.42 <small>ms B2 rebuild</small></div>
       <div class="note">95 held-out steps. Repair is about 1.75&times; faster.</div>
-      <div class="k" style="margin-top:22px">Synthetic: who wins (ms)</div>
+      <div class="k" style="margin-top:18px">Synthetic: spread-out changes</div>
       <table class="nums">
-        <tr><th>Changed</th><th>Spread out</th><th>Clustered</th></tr>
-        <tr><td>0.1%</td><td>Repair 52 / 57</td><td>B2 54 / 75</td></tr>
-        <tr><td>1%</td><td>Repair 52 / 57</td><td>B2 39 / 41</td></tr>
-        <tr><td>5%</td><td>B2 57 / 62</td><td>Repair 21 / 28</td></tr>
-        <tr><td>10%</td><td>B2 57 / 73</td><td>Repair 19 / 27</td></tr>
-        <tr><td>20%</td><td>B2 57 / 83</td><td>Repair 19 / 27</td></tr>
+        <tr><th>Changed</th><th>Repair ms</th><th>B2 ms</th></tr>
+        <tr><td>0.1%</td><td class="w">52</td><td>57</td></tr>
+        <tr><td>1%</td><td class="w">52</td><td>57</td></tr>
+        <tr><td>5%</td><td>62</td><td class="w">57</td></tr>
+        <tr><td>10%</td><td>73</td><td class="w">57</td></tr>
+        <tr><td>20%</td><td>83</td><td class="w">57</td></tr>
       </table>
-      <div class="note">Winner time first, then loser. 20% of blocks hot. Values read from my chart, so they are rounded.</div>
+      <div class="k" style="margin-top:14px">Synthetic: clustered changes</div>
+      <table class="nums">
+        <tr><th>Changed</th><th>Repair ms</th><th>B2 ms</th></tr>
+        <tr><td>0.1%</td><td>75</td><td class="w">54</td></tr>
+        <tr><td>1%</td><td>41</td><td class="w">39</td></tr>
+        <tr><td>5%</td><td class="w">21</td><td>28</td></tr>
+        <tr><td>10%</td><td class="w">19</td><td>27</td></tr>
+        <tr><td>20%</td><td class="w">19</td><td>27</td></tr>
+      </table>
+      <div class="note">Bold = faster. 20% of blocks hot. Rounded.</div>
       <div class="note" style="margin-top:10px">Worst case: one cold bridge block made the repair redo about 1.98 million blocks.</div>
     </div>
   </div>
