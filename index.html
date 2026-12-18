@@ -176,9 +176,9 @@ input[type=range]{width:100%;accent-color:#000}
         <div><div class="k" style="margin:0 0 4px">GPU budget</div>
           <button class="btn" data-b="3">5%</button><button class="btn on" data-b="12">25%</button><button class="btn" data-b="48">100%</button></div>
         <div><div class="k" style="margin:0 0 4px">Who leaves first</div>
-          <button class="btn on" data-p="lru">LRU</button><button class="btn" data-p="act">Activity</button></div>
-        <div><div class="k" style="margin:0 0 4px">Run</div>
-          <button class="btn" id="t3Play">Pause</button><button class="btn" id="t3Reset">Reset</button></div>
+          <button class="btn on" data-p="lru">LRU</button></div>
+        <div><div class="k" style="margin:0 0 4px">Time step</div>
+          <button class="btn" id="t3Prev">&#9664; Back</button><button class="btn" id="t3Next">Next &#9654;</button><span id="t3StepTxt" style="font-size:15px;color:#555;margin-left:8px"></span></div>
       </div>
     </div>
     <div class="panel">
@@ -562,7 +562,7 @@ blockArt("titleArt",7);blockArt("endArt",11);
 (function(){
   var svg=document.getElementById("t3Svg");defs(svg);
   var PC=8,PR=6,N=PC*PR,ts=52,gap=4,cx0=10,cy0=56,gx0=622,gy0=56;
-  var K=12,policy="lru",slots=[],where={},last={},act={},dirty={},tick=0,st={req:0,hit:0,inn:0,wb:0},timer=null,running=true;
+  var K=12,policy="lru",slots=[],where={},last={},act={},dirty={},tick=0,st={req:0,hit:0,inn:0,wb:0},hist=[],pos=0,curReq=[];
   T("CPU memory: every page",{x:cx0,y:30,"font-size":19,"font-weight":700},svg);
   T("GPU memory: fixed slots",{x:gx0,y:30,"font-size":19,"font-weight":700},svg);
   var base=S("g",null,svg),layer=S("g",null,svg),fly=S("g",null,svg);
@@ -578,7 +578,10 @@ blockArt("titleArt",7);blockArt("endArt",11);
   function requested(t){var hs=hotspots(t),out={};
     for(var p=0;p<N;p++){var q=cpos(p);hs.forEach(function(h){var nx=Math.max(q[0],Math.min(h.x,q[0]+ts)),ny=Math.max(q[1],Math.min(h.y,q[1]+ts));if((nx-h.x)*(nx-h.x)+(ny-h.y)*(ny-h.y)<h.r*h.r*0.8)out[p]=1;});}
     return Object.keys(out).map(Number);}
-  function reset(){slots=[];for(var i=0;i<K;i++)slots.push(-1);where={};last={};act={};dirty={};tick=0;st={req:0,hit:0,inn:0,wb:0};clear(fly);draw([]);}
+  function snap(){return JSON.stringify({slots:slots,where:where,last:last,act:act,dirty:dirty,tick:tick,st:st,req:curReq});}
+  function restore(j){var o=JSON.parse(j);slots=o.slots;where=o.where;last=o.last;act=o.act;dirty=o.dirty;tick=o.tick;st=o.st;curReq=o.req;}
+  function label(){document.getElementById("t3StepTxt").textContent="Step "+tick;}
+  function reset(){slots=[];for(var i=0;i<K;i++)slots.push(-1);where={};last={};act={};dirty={};tick=0;st={req:0,hit:0,inn:0,wb:0};curReq=[];clear(fly);hist=[snap()];pos=0;draw([]);label();}
   function draw(req){clear(base);clear(layer);
     for(var p0=0;p0<N;p0++){var q0=cpos(p0);S("rect",{x:q0[0],y:q0[1],width:ts,height:ts,fill:"#fff"},base);}
     hotspots(tick).forEach(function(h){S("circle",{cx:h.x,cy:h.y,r:h.r*0.82,fill:"#000"},base);});
@@ -617,15 +620,14 @@ blockArt("titleArt",7);blockArt("endArt",11);
         if(dirty[old]){st.wb++;flight(gpos(s),cpos(old),old,d);d+=120;}
         delete where[old];dirty[old]=false;}
       slots[s]=p;where[p]=s;dirty[p]=true;st.inn++;flight(cpos(p),gpos(s),p,d);d+=120;});
-    draw(req);}
-  function play(){if(timer)clearInterval(timer);timer=setInterval(step,950);running=true;document.getElementById("t3Play").textContent="Pause";}
-  function pause(){if(timer)clearInterval(timer);timer=null;running=false;document.getElementById("t3Play").textContent="Play";}
+    curReq=req;draw(req);}
+  function next(){if(pos<hist.length-1){pos++;restore(hist[pos]);clear(fly);draw(curReq);}else{step();hist.push(snap());pos++;}label();}
+  function prev(){if(pos===0)return;pos--;restore(hist[pos]);clear(fly);draw(curReq);label();}
   [].forEach.call(document.querySelectorAll("#s6 [data-b]"),function(b){b.onclick=function(){[].forEach.call(document.querySelectorAll("#s6 [data-b]"),function(x){x.classList.remove("on");});b.classList.add("on");K=+b.getAttribute("data-b");reset();};});
-  [].forEach.call(document.querySelectorAll("#s6 [data-p]"),function(b){b.onclick=function(){[].forEach.call(document.querySelectorAll("#s6 [data-p]"),function(x){x.classList.remove("on");});b.classList.add("on");policy=b.getAttribute("data-p");reset();};});
-  document.getElementById("t3Play").onclick=function(){if(running)pause();else play();};
-  document.getElementById("t3Reset").onclick=function(){reset();};
+  document.getElementById("t3Next").onclick=next;
+  document.getElementById("t3Prev").onclick=prev;
   reset();
-  hooks[5]={enter:function(){if(running)play();},leave:function(){if(timer)clearInterval(timer);timer=null;}};
+
   window.__t3={step:step,stats:function(){return st;},setK:function(k){K=k;reset();},setP:function(p){policy=p;reset();}};
 })();
 
