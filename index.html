@@ -41,10 +41,10 @@ input[type=range]{width:100%;accent-color:#000}
 .card p{margin:6px 0 0;font-size:16px;line-height:1.3;color:#222}
 .card svg{display:block;width:100%;height:190px}
 .hint{position:absolute;right:64px;top:52px;font-size:13px;color:#777}
-.tools{position:absolute;left:64px;top:160px;width:1472px;margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;column-gap:64px;row-gap:26px}
-.tools li{position:relative;padding-left:30px;font-size:22px;line-height:1.35}
-.tools li:before{content:"";position:absolute;left:0;top:10px;width:12px;height:12px;background:#000}
-.tools li b{display:block;font-size:26px;margin-bottom:4px}
+.tools{position:absolute;left:64px;top:160px;width:1472px;margin:0;padding:0;list-style:none}
+.tools li{position:relative;padding-left:44px;font-size:23px;line-height:1.4;margin-bottom:28px}
+.tools li:before{content:"\2192";position:absolute;left:0;top:-2px;font-size:26px;font-weight:700}
+.tools li b{font-size:25px;margin-right:12px}
 .tools li span{color:#333}
 </style>
 </head>
@@ -240,15 +240,15 @@ input[type=range]{width:100%;accent-color:#000}
   <h1 class="t">Tools I used</h1>
   <div class="sub">What each tool did in this project.</div>
   <ul class="tools">
-    <li><b>NVIDIA RTX 3090 (SM86)</b><span>The GPU. Every GPU and CPU time in this talk was measured on this machine.</span></li>
-    <li><b>WarpX 26.10</b><span>Ran the laser wakefield simulation (64 &times; 64 &times; 512 mesh, 1000 steps) that made the electron data.</span></li>
-    <li><b>openPMD</b><span>The file format of the 101 snapshots. I read electron positions and energies from it.</span></li>
-    <li><b>C++ (GCC 13.3)</b><span>Host code: read and pack particles, copy them to the GPU, the CPU reference (B1), and the CPU join across pages in Task 3.</span></li>
-    <li><b>CUDA 13.2</b><span>GPU kernels: put particles into blocks, test hot blocks, union-find join, repair (B3), and the queries.</span></li>
-    <li><b>CUB</b><span>GPU library. Radix sort of (label, block) pairs and reduce by key, which build the region list.</span></li>
-    <li><b>Python (NumPy, h5py, Matplotlib)</b><span>Convert openPMD snapshots, run the benchmark sets, and draw the result charts.</span></li>
-    <li><b>CMake and CTest</b><span>Build the project and run the tests: 19 CUDA test targets.</span></li>
-    <li><b>Compute Sanitizer</b><span>Checks GPU code for memory errors and race conditions. Zero errors.</span></li>
+    <li><b>NVIDIA RTX 3090:</b><span>The GPU. Every GPU and CPU time in this talk was measured on this machine.</span></li>
+    <li><b>WarpX:</b><span>Ran the laser wakefield simulation (64 &times; 64 &times; 512 mesh, 1000 steps) that made the electron data.</span></li>
+    <li><b>openPMD:</b><span>The file format of the 101 snapshots. I read electron positions and energies from it.</span></li>
+    <li><b>C++:</b><span>Host code: read and pack particles, copy them to the GPU, the CPU reference (B1), and the CPU join across pages in Task 3.</span></li>
+    <li><b>CUDA:</b><span>GPU kernels: put particles into blocks, test hot blocks, union-find join, repair (B3), and the queries.</span></li>
+    <li><b>CUB:</b><span>GPU library. Radix sort of (label, block) pairs and reduce by key, which build the region list.</span></li>
+    <li><b>Python (NumPy, h5py, Matplotlib):</b><span>Convert openPMD snapshots, run the benchmark sets, and draw the result charts.</span></li>
+    <li><b>CMake and CTest:</b><span>Build the project and run the tests: 19 CUDA test targets.</span></li>
+    <li><b>Compute Sanitizer:</b><span>Checks GPU code for memory errors and race conditions. Zero errors.</span></li>
   </ul>
 </section>
 
