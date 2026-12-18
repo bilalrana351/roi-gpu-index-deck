@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Incremental Indexing for Dynamic Regions of Interest | Bilal Rana</title>
+<style>
+html,body{margin:0;height:100%;background:#fff;overflow:hidden;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#000;-webkit-font-smoothing:antialiased}
+#stage{position:absolute;width:1600px;height:900px;left:50%;top:50%;transform-origin:center center;background:#fff}
+.slide{position:absolute;left:0;top:0;width:1600px;height:900px;padding:44px 64px 0;box-sizing:border-box;display:none}
+.slide.on{display:block}
+h1.t{font-size:42px;margin:0;font-weight:700;letter-spacing:-0.5px;line-height:1.15}
+.sub{font-size:21px;color:#444;margin:8px 0 0;line-height:1.3}
+.split{position:absolute;left:64px;top:150px;width:1472px;height:676px;display:flex}
+.fig{width:1090px;height:676px;position:relative}
+.panel{width:324px;margin-left:28px;padding-left:28px;border-left:2px solid #000;height:676px;box-sizing:content-box;overflow:hidden}
+.k{font-size:14px;text-transform:uppercase;letter-spacing:1.2px;color:#555;margin:16px 0 6px;font-weight:700}
+.k:first-child{margin-top:0}
+.big{font-size:44px;font-weight:700;line-height:1;letter-spacing:-1px}
+.big small{font-size:18px;font-weight:400;letter-spacing:0;color:#444}
+.note{font-size:15px;color:#444;line-height:1.35;margin-top:8px}
+table.nums{border-collapse:collapse;width:100%;font-size:16px}
+table.nums th{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:#555;text-align:right;padding:4px 2px;border-bottom:2px solid #000;font-weight:700}
+table.nums th:first-child,table.nums td:first-child{text-align:left}
+table.nums td{text-align:right;padding:5px 2px;border-bottom:1px solid #ccc;font-variant-numeric:tabular-nums}
+table.nums td.w{font-weight:700}
+.btn{font:600 15px "Helvetica Neue",Helvetica,Arial,sans-serif;border:2px solid #000;background:#fff;color:#000;padding:6px 12px;cursor:pointer;border-radius:0;margin:0 4px 4px 0}
+.btn.on,.btn:active{background:#000;color:#fff}
+.btns{margin:4px 0 8px}
+.cap{font-size:17px;line-height:1.35;min-height:46px}
+.foot{position:absolute;left:64px;bottom:22px;font-size:14px;color:#555;letter-spacing:.5px}
+#nav{position:absolute;right:64px;bottom:14px;display:flex;align-items:center;gap:10px;z-index:5}
+#nav button{font:700 20px Helvetica,Arial,sans-serif;width:44px;height:36px;border:2px solid #000;background:#fff;cursor:pointer;padding:0}
+#nav button:active{background:#000;color:#fff}
+#count{font-size:16px;min-width:56px;text-align:center;font-variant-numeric:tabular-nums}
+svg text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif}
+input[type=range]{width:100%;accent-color:#000}
+.cards{position:absolute;left:64px;top:150px;width:1472px;display:grid;grid-template-columns:repeat(4,1fr);gap:22px}
+.card{border:2px solid #000;height:318px;box-sizing:border-box;padding:12px 14px}
+.card h4{margin:0 0 2px;font-size:22px}
+.card p{margin:6px 0 0;font-size:16px;line-height:1.3;color:#222}
+.card svg{display:block;width:100%;height:190px}
+.hint{position:absolute;right:64px;top:52px;font-size:13px;color:#777}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- 1 TITLE -->
+<section class="slide" id="s1">
+  <svg id="titleArt" width="1600" height="900" style="position:absolute;left:0;top:0"></svg>
+  <div style="position:absolute;left:120px;top:210px;width:980px">
+    <div style="font-size:16px;letter-spacing:3px;text-transform:uppercase;color:#555;margin-bottom:26px">PhD test project</div>
+    <div style="font-size:58px;font-weight:700;line-height:1.12;letter-spacing:-1px">GPU-Accelerated Incremental Indexing and Caching for Dynamic Regions of Interest in Particle Simulations</div>
+    <div style="width:120px;height:6px;background:#000;margin:44px 0 26px"></div>
+    <div style="font-size:30px">Bilal Rana</div>
+    <div style="font-size:22px;color:#444;margin-top:14px">For Professor Lipeng Wan, Georgia State University</div>
+  </div>
+</section>
+
+<!-- 2 PROBLEM -->
+<section class="slide" id="s2">
+  <h1 class="t">The problem: hot regions keep changing</h1>
+  <div class="sub">In a laser plasma run, groups of high-energy particles move, grow, split, merge, appear and vanish at every time step.</div>
+  <div class="split">
+    <div class="fig"><svg id="probSvg" width="1090" height="676"></svg></div>
+    <div class="panel">
+      <div class="k">Time step</div>
+      <div class="big" id="probStep">1 <small>of 12</small></div>
+      <div class="btns" style="margin-top:12px">
+        <button class="btn" id="probPrev">&#9664; Back</button><button class="btn" id="probPlay">Play</button><button class="btn" id="probNext">Next &#9654;</button>
+      </div>
+      <input type="range" id="probRange" min="0" max="11" value="0">
+      <div class="k" style="margin-top:20px">What happened</div>
+      <div class="cap" id="probEvents" style="min-height:120px"></div>
+      <div class="k">Now</div>
+      <div class="cap" id="probCounts"></div>
+      <div class="k">Why build an index</div>
+      <div class="note" style="font-size:16px;color:#000">Scanning millions of particles at every step is slow. An index of regions that is updated each step lets us find and track them fast.</div>
+      <div class="note" style="margin-top:10px">Drawn example in 2D. The real grid is 3D.</div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 TERMS -->
+<section class="slide" id="s3">
+  <h1 class="t">Key terms</h1>
+  <div class="sub">Eight words used on every slide after this one.</div>
+  <div class="cards">
+    <div class="card"><h4>Particle</h4><svg id="tm1" viewBox="0 0 330 190"></svg><p>One simulated electron. It has a position and an energy E.</p></div>
+    <div class="card"><h4>Block</h4><svg id="tm2" viewBox="0 0 330 190"></svg><p>A small cube of space. We count the particles inside it.</p></div>
+    <div class="card"><h4>Grid</h4><svg id="tm3" viewBox="0 0 330 190"></svg><p>All blocks together: 128 &times; 128 &times; 128 = 2,097,152 blocks.</p></div>
+    <div class="card"><h4>Hot block</h4><svg id="tm4" viewBox="0 0 330 190"></svg><p>A particle is high energy if E &gt; 10 keV. A block is hot if n &ge; 4 and h / n &ge; 0.5.</p></div>
+    <div class="card"><h4>Region</h4><svg id="tm5" viewBox="0 0 330 190"></svg><p>Hot blocks that touch by a face. In 3D a block has 6 face neighbors. Corners do not count.</p></div>
+    <div class="card"><h4>Label</h4><svg id="tm6" viewBox="0 0 330 190"></svg><p>Each region is named by its smallest block id.</p></div>
+    <div class="card"><h4>Bounding box</h4><svg id="tm7" viewBox="0 0 330 190"></svg><p>The smallest box that holds the whole region.</p></div>
+    <div class="card"><h4>Region list</h4><svg id="tm8" viewBox="0 0 330 190"></svg><p>One row per region: size, box, center and particle totals.</p></div>
+  </div>
+</section>
+
+<!-- 4 TASK 1 -->
+<section class="slide" id="s4">
+  <h1 class="t">Task 1: build the region index on the GPU</h1>
+  <div class="sub">CPU reference first, then a GPU full rebuild (B2) that gives the exact same regions and labels.</div>
+  <div class="split">
+    <div class="fig"><svg id="t1Svg" width="1090" height="676"></svg></div>
+    <div class="panel">
+      <div class="k">Full rebuild time (synthetic)</div>
+      <table class="nums">
+        <tr><th>Particles</th><th>CPU ms</th><th>GPU ms</th><th>Faster</th></tr>
+        <tr><td>1 M</td><td>469.1</td><td>125.8</td><td class="w">3.7&times;</td></tr>
+        <tr><td>5 M</td><td>1807.7</td><td>273.0</td><td class="w">6.6&times;</td></tr>
+        <tr><td>10 M</td><td>3365.3</td><td>493.7</td><td class="w">6.8&times;</td></tr>
+        <tr><td>20 M</td><td>6475.0</td><td>957.7</td><td class="w">6.8&times;</td></tr>
+      </table>
+      <div class="k" style="margin-top:26px">Real WarpX step</div>
+      <div class="big">216 <small>ms GPU</small></div>
+      <div class="big" style="margin-top:8px">672 <small>ms CPU</small></div>
+      <div class="note">About 143 ms of the GPU time is packing particles on the CPU before the copy.</div>
+      <div class="k" style="margin-top:22px">Correct</div>
+      <div class="note" style="margin-top:0">Same regions and labels as the CPU reference in every test.</div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 TASK 2 -->
+<section class="slide" id="s5">
+  <h1 class="t">Task 2: repair only what changed</h1>
+  <div class="sub">Find blocks that turned hot or cold, redo only the regions they touch, and keep every other label as it is.</div>
+  <div class="split">
+    <div class="fig">
+      <svg id="t2Svg" width="1090" height="560"></svg>
+      <div style="position:absolute;left:0;top:572px;width:1090px">
+        <button class="btn" id="t2Prev">&#9664; Back</button><button class="btn" id="t2Play">Play</button><button class="btn" id="t2Next">Next &#9654;</button>
+        <span id="t2StepTxt" style="font-size:15px;color:#555;margin-left:10px"></span>
+        <div class="cap" id="t2Cap" style="margin-top:6px;font-size:19px"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="k">Real WarpX data, per step</div>
+      <div class="big">13.95 <small>ms repair</small></div>
+      <div class="big" style="margin-top:8px">24.42 <small>ms B2 rebuild</small></div>
+      <div class="note">95 held-out steps. Repair is about 1.75&times; faster.</div>
+      <div class="k" style="margin-top:22px">Synthetic: who wins (ms)</div>
+      <table class="nums">
+        <tr><th>Changed</th><th>Spread out</th><th>Clustered</th></tr>
+        <tr><td>0.1%</td><td>Repair 52 / 57</td><td>B2 54 / 75</td></tr>
+        <tr><td>1%</td><td>Repair 52 / 57</td><td>B2 39 / 41</td></tr>
+        <tr><td>5%</td><td>B2 57 / 62</td><td>Repair 21 / 28</td></tr>
+        <tr><td>10%</td><td>B2 57 / 73</td><td>Repair 19 / 27</td></tr>
+        <tr><td>20%</td><td>B2 57 / 83</td><td>Repair 19 / 27</td></tr>
+      </table>
+      <div class="note">Winner time first, then loser. 20% of blocks hot. Values read from my chart, so they are rounded.</div>
+      <div class="note" style="margin-top:10px">Worst case: one cold bridge block made the repair redo about 1.98 million blocks.</div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 TASK 3 -->
+<section class="slide" id="s6">
+  <h1 class="t">Task 3: keep only part of the index on the GPU</h1>
+  <div class="sub">The grid is cut into pages. The GPU holds only some pages, in fixed slots, and pages move in and out as regions move.</div>
+  <div class="split">
+    <div class="fig">
+      <svg id="t3Svg" width="1090" height="560"></svg>
+      <div style="position:absolute;left:0;top:574px;width:1090px;display:flex;gap:34px;align-items:flex-start">
+        <div><div class="k" style="margin:0 0 4px">GPU budget</div>
+          <button class="btn" data-b="3">5%</button><button class="btn on" data-b="12">25%</button><button class="btn" data-b="48">100%</button></div>
+        <div><div class="k" style="margin:0 0 4px">Who leaves first</div>
+          <button class="btn on" data-p="lru">LRU</button><button class="btn" data-p="act">Activity</button></div>
+        <div><div class="k" style="margin:0 0 4px">Run</div>
+          <button class="btn" id="t3Play">Pause</button><button class="btn" id="t3Reset">Reset</button></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="k">Real WarpX data: hit rate</div>
+      <table class="nums">
+        <tr><th>GPU budget</th><th>Hits</th></tr>
+        <tr><td>5%</td><td class="w">about 46%</td></tr>
+        <tr><td>25%</td><td class="w">about 78%</td></tr>
+        <tr><td>100%</td><td class="w">100%</td></tr>
+      </table>
+      <div class="k" style="margin-top:22px">One page read</div>
+      <div class="big">0.019 <small>ms</small></div>
+      <div class="k" style="margin-top:22px">Full update</div>
+      <div class="big">323 to 330 <small>ms</small></div>
+      <div class="note">The same at every budget, because the join across pages runs on the CPU every step.</div>
+      <div class="k" style="margin-top:22px">Measured first: full GPU index</div>
+      <div class="big">489 <small>MB</small></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 TASK 4 -->
+<section class="slide" id="s7">
+  <h1 class="t">Task 4: ask the index questions</h1>
+  <div class="sub">Which regions are inside this box, and where did each region come from?</div>
+  <div class="split">
+    <div class="fig">
+      <svg id="t4Svg" width="1090" height="676"></svg>
+      <div style="position:absolute;left:0;top:0">
+        <button class="btn on" data-q="full">Full scan</button><button class="btn" data-q="sub">Sub-window scan</button><button class="btn" data-q="list">Region list</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="k">Region search time (ms)</div>
+      <table class="nums">
+        <tr><th>Window</th><th>GPU sub</th><th>GPU list</th><th>CPU sub</th></tr>
+        <tr><td>0.1%</td><td class="w">0.11</td><td>0.37</td><td>0.15</td></tr>
+        <tr><td>1%</td><td class="w">0.11</td><td>0.37</td><td>1.2</td></tr>
+        <tr><td>10%</td><td class="w">0.65</td><td>0.9</td><td>12</td></tr>
+        <tr><td>50%</td><td class="w">1.9</td><td>2.2</td><td>60</td></tr>
+        <tr><td>100%</td><td>2.5</td><td>2.6</td><td>115</td></tr>
+      </table>
+      <div class="k" style="margin-top:22px">Full scan</div>
+      <div class="note" style="margin-top:0;font-size:17px;color:#000">GPU about 2 to 2.5 ms.<br>CPU about 13 to 19 ms.</div>
+      <div class="note">Window = share of the whole grid. Many small regions. Exact at 0.1%: 0.108, 0.374 and 0.152 ms. Other values read from my chart.</div>
+      <div class="k" style="margin-top:22px">Tracking</div>
+      <div class="note" style="margin-top:0;font-size:17px;color:#000">Two regions in back to back steps are linked if they share at least one block.</div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 TOOLS -->
+<section class="slide" id="s8">
+  <h1 class="t">Tools I used</h1>
+  <div class="sub">From the simulation output to the region list and queries.</div>
+  <div class="split">
+    <div class="fig"><svg id="t5Svg" width="1090" height="676"></svg></div>
+    <div class="panel">
+      <div class="k">GPU</div>
+      <div class="note" style="margin-top:0;font-size:18px;color:#000">NVIDIA RTX 3090 (SM86)</div>
+      <div class="k">GPU code</div>
+      <div class="note" style="margin-top:0;font-size:18px;color:#000">CUDA 13.2<br>CUB: radix sort, reduce by key</div>
+      <div class="k">Host code</div>
+      <div class="note" style="margin-top:0;font-size:18px;color:#000">C++, GNU 13.3, glibc 2.39</div>
+      <div class="k">Build and tests</div>
+      <div class="note" style="margin-top:0;font-size:18px;color:#000">CMake and CTest: 19 CUDA test targets<br>Compute Sanitizer: zero errors</div>
+      <div class="k">Data</div>
+      <div class="note" style="margin-top:0;font-size:18px;color:#000">WarpX 26.10, laser wakefield example<br>openPMD snapshots: 101 frames</div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 THANK YOU -->
+<section class="slide" id="s9">
+  <svg id="endArt" width="1600" height="900" style="position:absolute;left:0;top:0"></svg>
+  <div style="position:absolute;left:120px;top:300px">
+    <div style="font-size:96px;font-weight:700;letter-spacing:-2px">Thank you</div>
+    <div style="width:120px;height:6px;background:#000;margin:30px 0 24px"></div>
+    <div style="font-size:30px">Questions are welcome.</div>
+    <div style="font-size:22px;color:#555;margin-top:14px">Bilal Rana</div>
+  </div>
+</section>
+
+<div class="foot" id="foot">Bilal Rana</div>
+<div id="nav"><button id="navPrev" aria-label="Previous slide">&#8249;</button><span id="count">1 / 9</span><button id="navNext" aria-label="Next slide">&#8250;</button></div>
+</div>
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+function S(tag,a,p){var e=document.createElementNS(NS,tag);if(a)for(var k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e;}
+function T(txt,a,p){var e=S("text",a,p);e.textContent=txt;return e;}
+function clear(e){while(e.firstChild)e.removeChild(e.firstChild);}
+function rng(seed){var s=seed>>>0;return function(){s=(s+0x6D2B79F5)>>>0;var t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function defs(svg){
+  var d=S("defs",null,svg);
+  var p=S("pattern",{id:"hatch"+svg.id,width:8,height:8,patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},d);
+  S("rect",{width:8,height:8,fill:"#fff"},p);S("line",{x1:0,y1:0,x2:0,y2:8,stroke:"#000","stroke-width":3},p);
+  var m=S("marker",{id:"arr"+svg.id,viewBox:"0 0 10 10",refX:9,refY:5,markerUnits:"userSpaceOnUse",markerWidth:14,markerHeight:14,orient:"auto-start-reverse"},d);
+  S("path",{d:"M0,0 L10,5 L0,10 z",fill:"#000"},m);
+  return d;
+}
+/* label hot cells: 4-neighbor in 2D (stands for 6-face in 3D); label = smallest block id */
+function labelGrid(hot,cols,rows){
+  var lab=new Array(cols*rows).fill(-1),regs={},seen=new Uint8Array(cols*rows);
+  for(var i=0;i<cols*rows;i++){if(!hot[i]||seen[i])continue;
+    var q=[i],cells=[];seen[i]=1;
+    while(q.length){var c=q.pop();cells.push(c);var r=Math.floor(c/cols),x=c%cols;
+      var nb=[];if(x>0)nb.push(c-1);if(x<cols-1)nb.push(c+1);if(r>0)nb.push(c-cols);if(r<rows-1)nb.push(c+cols);
+      for(var j=0;j<nb.length;j++){var n=nb[j];if(hot[n]&&!seen[n]){seen[n]=1;q.push(n);}}}
+    var L=Math.min.apply(null,cells),R={label:L,cells:cells,c0:1e9,c1:-1,r0:1e9,r1:-1};
+    cells.forEach(function(c){lab[c]=L;var r=Math.floor(c/cols),x=c%cols;R.c0=Math.min(R.c0,x);R.c1=Math.max(R.c1,x);R.r0=Math.min(R.r0,r);R.r1=Math.max(R.r1,r);});
+    regs[L]=R;}
+  return {lab:lab,regs:regs};
+}
+
+/* ---------------- navigation ---------------- */
+var slides=[].slice.call(document.querySelectorAll(".slide")),cur=0,hooks={};
+function fit(){var st=document.getElementById("stage");var s=Math.min(window.innerWidth/1600,window.innerHeight/900);st.style.transform="translate(-50%,-50%) scale("+s+")";}
+window.addEventListener("resize",fit);fit();
+function go(i){i=Math.max(0,Math.min(slides.length-1,i));
+  if(hooks[cur]&&hooks[cur].leave)hooks[cur].leave();
+  slides[cur].classList.remove("on");cur=i;slides[cur].classList.add("on");
+  document.getElementById("count").textContent=(cur+1)+" / "+slides.length;
+  document.getElementById("foot").style.display=(cur===0||cur===slides.length-1)?"none":"block";
+  if(hooks[cur]&&hooks[cur].enter)hooks[cur].enter();
+  if(location.hash!=="#"+(cur+1))history.replaceState(null,"","#"+(cur+1));}
+document.addEventListener("keydown",function(e){
+  if(e.target&&e.target.tagName==="INPUT")return;
+  if(e.key==="ArrowRight"||e.key==="PageDown"){e.preventDefault();go(cur+1);}
+  else if(e.key==="ArrowLeft"||e.key==="PageUp"){e.preventDefault();go(cur-1);}
+  else if(e.key==="Home"){go(0);}else if(e.key==="End"){go(slides.length-1);}
+});
+document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("button");if(b)setTimeout(function(){b.blur();},0);});
+document.getElementById("navPrev").onclick=function(){go(cur-1);};
+document.getElementById("navNext").onclick=function(){go(cur+1);};
+
+/* ---------------- slide 1 and 9 art: a strip of blocks ---------------- */
+function blockArt(id,seed){var svg=document.getElementById(id),r=rng(seed),cs=26;
+  for(var y=0;y<34;y++)for(var x=0;x<16;x++){var X=1600-16*cs-30+x*cs,Y=10+y*cs;
+    var f=Math.exp(-Math.pow((x-10)/4,2)-Math.pow((y-12)/5,2))+0.8*Math.exp(-Math.pow((x-6)/3,2)-Math.pow((y-25)/3.5,2));
+    var hot=f+0.25*r()>0.75;
+    S("rect",{x:X+2,y:Y+2,width:cs-4,height:cs-4,fill:hot?"#000":"none",stroke:hot?"#000":"#d8d8d8","stroke-width":1.2},svg);}}
+blockArt("titleArt",7);blockArt("endArt",11);
+
+/* ---------------- slide 2: problem, time steps ---------------- */
+(function(){
+  var C=32,R=18,cs=33,ox=17,oy=34,TT=12,svg=document.getElementById("probSvg");
+  function blobs(t){var b=[];
+    b.push({x:3+1.6*t,y:2.5,s:1.7,a:1});                                   /* moves right */
+    b.push({x:Math.min(8+0.9*t,14.6),y:14.5,s:1.6,a:1});                    /* merge pair */
+    b.push({x:Math.max(24-0.9*t,17.4),y:14.5,s:1.6,a:1});
+    var d=2+0.8*Math.max(0,t-4);                                            /* splits */
+    b.push({x:29.5,y:9-d/2,s:1.6,a:1});b.push({x:29.5,y:9+d/2,s:1.6,a:1});
+    b.push({x:11,y:8.5,s:1.4,a:Math.max(0,Math.min(1,0.3*(t-3)))});          /* appears */
+    b.push({x:4.5,y:9.5,s:1.5,a:Math.max(0,1-0.2*Math.max(0,t-5))});        /* vanishes */
+    return b;}
+  function frame(t){var bl=blobs(t),f=new Array(C*R),hot=new Array(C*R);
+    for(var r=0;r<R;r++)for(var c=0;c<C;c++){var v=0;bl.forEach(function(b){var dx=c+.5-b.x,dy=r+.5-b.y;v+=b.a*Math.exp(-(dx*dx+dy*dy)/(2*b.s*b.s));});
+      f[r*C+c]=v;hot[r*C+c]=v>0.5;}
+    var L=labelGrid(hot,C,R);return {f:f,hot:hot,lab:L.lab,regs:L.regs};}
+  var F=[];for(var t=0;t<TT;t++)F.push(frame(t));
+  function events(t){var ev=[];if(t===0)return ev;var A=F[t-1],B=F[t];
+    var fwd={},back={};
+    Object.keys(A.regs).forEach(function(l){fwd[l]={};});Object.keys(B.regs).forEach(function(l){back[l]={};});
+    for(var i=0;i<C*R;i++){if(A.lab[i]>=0&&B.lab[i]>=0){fwd[A.lab[i]][B.lab[i]]=1;back[B.lab[i]][A.lab[i]]=1;}}
+    Object.keys(back).forEach(function(l){var o=Object.keys(back[l]);if(o.length===0)ev.push({k:"new",to:[+l]});else if(o.length>1)ev.push({k:"merge",from:o.map(Number),to:[+l]});});
+    Object.keys(fwd).forEach(function(l){var o=Object.keys(fwd[l]);if(o.length===0)ev.push({k:"gone",from:[+l]});else if(o.length>1)ev.push({k:"split",from:[+l],to:o.map(Number)});});
+    return ev;}
+  var EV=[];for(t=0;t<TT;t++)EV.push(events(t));
+  var step=0,timer=null;
+  function draw(){clear(svg);var fr=F[step],r=rng(1000+step);defs(svg);
+    T("Grid of blocks (one 2D slice)",{x:ox,y:20,"font-size":15,fill:"#555"},svg);
+    var g=S("g",null,svg);
+    for(var y=0;y<R;y++)for(var x=0;x<C;x++){var i=y*C+x,X=ox+x*cs,Y=oy+y*cs,h=fr.hot[i];
+      S("rect",{x:X,y:Y,width:cs,height:cs,fill:h?"#000":"#fff",stroke:h?"#000":"#e2e2e2","stroke-width":1},g);
+      var n=Math.max(1,Math.min(8,Math.round(1+7*fr.f[i])));
+      for(var k=0;k<n;k++)S("circle",{cx:X+4+r()*(cs-8),cy:Y+4+r()*(cs-8),r:1.8,fill:h?"#fff":"#9a9a9a"},g);}
+    var ev=EV[step],tag={};
+    ev.forEach(function(e){(e.to||[]).forEach(function(l){tag[l]=e.k;});});
+    Object.keys(fr.regs).forEach(function(l){var q=fr.regs[l],x0=ox+q.c0*cs-4,y0=oy+q.r0*cs-4,w=(q.c1-q.c0+1)*cs+8,h=(q.r1-q.r0+1)*cs+8,tg=tag[l];
+      S("rect",{x:x0,y:y0,width:w,height:h,fill:"none",stroke:"#000","stroke-width":tg?4:1.6,"stroke-dasharray":tg?"none":"6 4"},svg);
+      var txt="label "+l+(tg?"  "+tg.toUpperCase():"");var tw=txt.length*7.6+10;
+      var ty=y0-20<2?y0+h+2:y0-20;
+      S("rect",{x:x0,y:ty,width:tw,height:19,fill:tg?"#000":"#fff",stroke:"#000","stroke-width":1},svg);
+      T(txt,{x:x0+5,y:ty+14,"font-size":13,"font-weight":700,fill:tg?"#fff":"#000"},svg);});
+    ev.forEach(function(e){if(e.k!=="gone")return;var q=F[step-1].regs[e.from[0]];var x0=ox+q.c0*cs-4,y0=oy+q.r0*cs-4,w=(q.c1-q.c0+1)*cs+8,h=(q.r1-q.r0+1)*cs+8;
+      S("rect",{x:x0,y:y0,width:w,height:h,fill:"none",stroke:"#000","stroke-width":3,"stroke-dasharray":"3 5"},svg);
+      S("rect",{x:x0,y:y0-20,width:150,height:19,fill:"#000"},svg);T("label "+e.from[0]+"  GONE",{x:x0+5,y:y0-6,"font-size":13,"font-weight":700,fill:"#fff"},svg);});
+    /* legend */
+    var ly=oy+R*cs+22;
+    S("rect",{x:ox,y:ly,width:18,height:18,fill:"#000"},svg);T("hot block",{x:ox+26,y:ly+14,"font-size":15},svg);
+    S("rect",{x:ox+120,y:ly,width:18,height:18,fill:"#fff",stroke:"#bbb"},svg);T("cold block",{x:ox+146,y:ly+14,"font-size":15},svg);
+    S("circle",{cx:ox+252,cy:ly+9,r:3,fill:"#888"},svg);T("particle",{x:ox+262,y:ly+14,"font-size":15},svg);
+    S("rect",{x:ox+350,y:ly,width:34,height:18,fill:"none",stroke:"#000","stroke-dasharray":"6 4","stroke-width":1.6},svg);T("region box and label",{x:ox+392,y:ly+14,"font-size":15},svg);
+    /* panel */
+    document.getElementById("probStep").innerHTML=(step+1)+" <small>of "+TT+"</small>";
+    document.getElementById("probRange").value=step;
+    var lines=[];ev.forEach(function(e){
+      if(e.k==="split")lines.push("<b>Split:</b> region "+e.from[0]+" became "+e.to.join(" and ")+".");
+      if(e.k==="merge")lines.push("<b>Merge:</b> regions "+e.from.join(" and ")+" became one region, "+e.to[0]+".");
+      if(e.k==="new")lines.push("<b>New:</b> region "+e.to[0]+" appeared.");
+      if(e.k==="gone")lines.push("<b>Gone:</b> region "+e.from[0]+" vanished.");});
+    if(step===0)lines.push("Starting point. Press Next or Play to move through time.");
+    else if(!lines.length)lines.push("Regions moved and changed shape. No split or merge.");
+    document.getElementById("probEvents").innerHTML=lines.join("<br>");
+    var nh=fr.hot.filter(Boolean).length;
+    document.getElementById("probCounts").innerHTML=Object.keys(fr.regs).length+" regions, "+nh+" hot blocks out of "+(C*R)+".";
+  }
+  function set(s){step=(s+TT)%TT;draw();}
+  function stop(){if(timer){clearInterval(timer);timer=null;}document.getElementById("probPlay").textContent="Play";}
+  document.getElementById("probPrev").onclick=function(){stop();set(step-1);};
+  document.getElementById("probNext").onclick=function(){stop();set(step+1);};
+  document.getElementById("probRange").oninput=function(){stop();set(+this.value);};
+  document.getElementById("probRange").onchange=function(){this.blur();};
+  document.getElementById("probPlay").onclick=function(){if(timer){stop();return;}this.textContent="Pause";timer=setInterval(function(){set(step+1);},1100);};
+  hooks[1]={leave:stop};draw();
+})();
+
+/* ---------------- slide 3: terms ---------------- */
+(function(){
+  var s;
+  s=document.getElementById("tm1");defs(s);
+  S("circle",{cx:120,cy:100,r:14,fill:"#000"},s);
+  S("line",{x1:136,y1:92,x2:230,y2:50,stroke:"#000","stroke-width":3,"marker-end":"url(#arrtm1)"},s);
+  T("moving",{x:236,y:52,"font-size":16},s);T("position (x, y, z)",{x:58,y:150,"font-size":16},s);T("energy E",{x:58,y:172,"font-size":16},s);
+  s=document.getElementById("tm2");var r=rng(3);
+  S("rect",{x:105,y:20,width:120,height:120,fill:"none",stroke:"#000","stroke-width":3},s);
+  for(var i=0;i<9;i++)S("circle",{cx:118+r()*94,cy:33+r()*94,r:5,fill:"#000"},s);
+  T("n = 9 particles",{x:165,y:170,"font-size":16,"text-anchor":"middle"},s);
+  s=document.getElementById("tm3");
+  (function(){var o={x:165,y:12},a=21,n=4;function P(i,j,k){return [o.x+(i-j)*a*0.87,o.y+(i+j)*a*0.5+k*a];}
+    function poly(pts,fill){S("polygon",{points:pts.map(function(p){return p.join(",");}).join(" "),fill:fill,stroke:"#000","stroke-width":1.5},s);}
+    for(var i=0;i<n;i++)for(var j=0;j<n;j++)poly([P(i,j,0),P(i+1,j,0),P(i+1,j+1,0),P(i,j+1,0)],"#fff");
+    for(var j2=0;j2<n;j2++)for(var k=0;k<n;k++)poly([P(n,j2,k),P(n,j2+1,k),P(n,j2+1,k+1),P(n,j2,k+1)],"#eee");
+    for(var i2=0;i2<n;i2++)for(var k2=0;k2<n;k2++)poly([P(i2,n,k2),P(i2+1,n,k2),P(i2+1,n,k2+1),P(i2,n,k2+1)],"#ccc");
+    T("128",{x:56,y:96,"font-size":17,"font-weight":700},s);T("128",{x:244,y:96,"font-size":17,"font-weight":700},s);T("128",{x:276,y:150,"font-size":17,"font-weight":700},s);})();
+  s=document.getElementById("tm4");r=rng(9);
+  S("rect",{x:30,y:30,width:120,height:120,fill:"#000"},s);
+  [[52,55,1],[92,48,1],[128,62,0],[60,95,1],[104,92,1],[134,112,1],[70,130,0],[112,134,1]].forEach(function(d){S("circle",{cx:d[0],cy:d[1],r:7,fill:d[2]?"#fff":"#000",stroke:"#fff","stroke-width":2.5},s);});
+  T("n = 8",{x:175,y:62,"font-size":17},s);T("h = 6 high energy",{x:175,y:88,"font-size":17},s);T("6 / 8 = 0.75",{x:175,y:114,"font-size":17},s);T("hot",{x:175,y:146,"font-size":22,"font-weight":700},s);
+  T("filled dot: E > 10 keV   ring: E \u2264 10 keV",{x:30,y:178,"font-size":13,fill:"#555"},s);
+  function cellset(svg,cells,cs,ox,oy,fill){cells.forEach(function(c){S("rect",{x:ox+c[0]*cs,y:oy+c[1]*cs,width:cs,height:cs,fill:fill||"#000",stroke:"#fff","stroke-width":1.5},svg);});}
+  function gridbg(svg,cols,rows,cs,ox,oy){for(var y=0;y<rows;y++)for(var x=0;x<cols;x++)S("rect",{x:ox+x*cs,y:oy+y*cs,width:cs,height:cs,fill:"#fff",stroke:"#ddd"},svg);}
+  s=document.getElementById("tm5");gridbg(s,8,5,28,50,8);
+  cellset(s,[[1,1],[2,1],[2,2],[3,2],[1,2]],28,50,8);cellset(s,[[4,3],[5,3],[5,4]],28,50,8);
+  T("one region",{x:58,y:172,"font-size":15},s);T("another region",{x:180,y:172,"font-size":15},s);
+  T("corner only",{x:168,y:24,"font-size":13,fill:"#555"},s);S("line",{x1:190,y1:30,x2:166,y2:96,stroke:"#555","stroke-width":1.5},s);
+  s=document.getElementById("tm6");gridbg(s,8,5,30,45,10);
+  var cells6=[[2,1],[3,1],[4,1],[3,2],[3,3]];cellset(s,cells6,30,45,10);
+  cells6.forEach(function(c){var id=c[1]*8+c[0];T(String(id),{x:45+c[0]*30+15,y:10+c[1]*30+20,"font-size":12,fill:"#fff","text-anchor":"middle"},s);});
+  S("circle",{cx:45+2*30+15,cy:10+30+15,r:12,fill:"none",stroke:"#fff","stroke-width":2.5},s);
+  T("label = 10 (smallest id)",{x:165,y:182,"font-size":16,"text-anchor":"middle","font-weight":700},s);
+  s=document.getElementById("tm7");gridbg(s,8,5,28,50,8);
+  cellset(s,[[2,1],[3,1],[3,2],[4,2],[4,3],[5,3]],28,50,8);
+  S("rect",{x:50+2*28-5,y:8+28-5,width:4*28+10,height:3*28+10,fill:"none",stroke:"#000","stroke-width":2.5,"stroke-dasharray":"7 4"},s);
+  T("box: x 2 to 5, y 1 to 3",{x:165,y:178,"font-size":16,"text-anchor":"middle"},s);
+  s=document.getElementById("tm8");
+  var rows=[["label","size","box","center","totals"],["10","5","2..4, 1..3","3, 1.8","41"],["29","3","5..6, 3..4","5.3, 3.3","22"],["57","12","0..3, 6..9","1.6, 7.5","96"]];
+  rows.forEach(function(rw,j){var y=26+j*38;if(j===0)S("rect",{x:4,y:y-20,width:322,height:30,fill:"#000"},s);else S("line",{x1:4,y1:y+12,x2:326,y2:y+12,stroke:"#bbb"},s);
+    var xs=[8,58,100,196,268];rw.forEach(function(v,k){T(v,{x:xs[k],y:y,"font-size":13,fill:j===0?"#fff":"#000","font-weight":j===0?700:400},s);});});
+  T("one row per region",{x:165,y:182,"font-size":15,fill:"#555","text-anchor":"middle"},s);
+})();
+
+/* ---------------- slide 4: task 1 ---------------- */
+(function(){
+  var svg=document.getElementById("t1Svg");defs(svg);
+  var C=20,R=9,cs=22,lanes=[{x:20,name:"CPU: one block at a time",dur:6.8,ms:6475},{x:575,name:"GPU: many blocks at once",dur:1.0,ms:957.7}];
+  var hot=[];for(var y=0;y<R;y++)for(var x=0;x<C;x++){var f=Math.exp(-Math.pow((x-5)/3,2)-Math.pow((y-3)/2.2,2))+Math.exp(-Math.pow((x-14)/2.5,2)-Math.pow((y-6)/2,2));hot.push(f>0.45);}
+  T("Step 1: put particles into blocks and test every block (20 M particles)",{x:20,y:22,"font-size":19,"font-weight":700},svg);
+  lanes.forEach(function(L){L.g=S("g",null,svg);T(L.name,{x:L.x,y:58,"font-size":17,"font-weight":700},svg);
+    L.cells=[];for(var i=0;i<C*R;i++){var X=L.x+(i%C)*cs,Y=70+Math.floor(i/C)*cs;L.cells.push(S("rect",{x:X+1,y:Y+1,width:cs-2,height:cs-2,fill:"#fff",stroke:"#ccc"},L.g));}
+    L.cur=S("rect",{x:0,y:0,width:cs+4,height:cs+4,fill:"none",stroke:"#000","stroke-width":3,visibility:"hidden"},svg);
+    L.t=T("",{x:L.x,y:300,"font-size":26,"font-weight":700},svg);L.done=T("",{x:L.x+300,y:300,"font-size":17},svg);});
+  S("line",{x1:20,y1:330,x2:1080,y2:330,stroke:"#000","stroke-width":1.5},svg);
+  var t0=null,raf=null;
+  function frame(ts){if(t0===null)t0=ts;var e=(ts-t0)/1000,loop=9.0;if(e>loop){t0=ts;e=0;}
+    lanes.forEach(function(L,li){var n;
+      if(li===0){n=Math.min(C*R,Math.floor(e/L.dur*C*R));}
+      else{var w=Math.min(4,Math.floor(e/L.dur*4+0.0001));n=Math.min(C*R,w*45);}
+      for(var i=0;i<C*R;i++){var on=i<n;L.cells[i].setAttribute("fill",on?(hot[i]?"#000":"#e4e4e4"):"#fff");L.cells[i].setAttribute("stroke",on?(hot[i]?"#000":"#e4e4e4"):"#ccc");}
+      if(li===0&&n<C*R){L.cur.setAttribute("visibility","visible");L.cur.setAttribute("x",L.x+(n%C)*cs-2);L.cur.setAttribute("y",70+Math.floor(n/C)*cs-2);}else L.cur.setAttribute("visibility","hidden");
+      var ms=Math.min(L.ms,e/L.dur*L.ms);L.t.textContent=ms.toFixed(0)+" ms";L.done.textContent=n>=C*R?"done":"working";});
+    raf=requestAnimationFrame(frame);}
+  /* union-find part */
+  var gx=20,gy=378,gc=48,GC=8,GR=5,hotIds=[9,10,11,18,19,29,30,37];
+  T("Steps 2 and 3: join neighbors (union-find), then sort and reduce",{x:20,y:362,"font-size":19,"font-weight":700},svg);
+  var bottom=S("g",null,svg),stage=0,stTimer=null;
+  var caps=["Every hot block starts as its own root.",
+            "Join neighbors: the bigger root points to the smaller root (atomic compare and swap). Chains can form.",
+            "Compress: every block points straight to its root. The root is the smallest id, so it is the label.",
+            "Sort the (label, block) pairs by label with CUB radix sort.",
+            "Reduce by key: one row per region. This is the region list."];
+  var parents=[{9:9,10:10,11:11,18:18,19:19,29:29,30:30,37:37},{9:9,10:9,11:10,18:11,19:18,29:29,30:29,37:29},{9:9,10:9,11:9,18:9,19:9,29:29,30:29,37:29}];
+  function pos(id){return [gx+(id%GC)*gc+gc/2,gy+Math.floor(id/GC)*gc+gc/2];}
+  function arrow(a,b,k){var p=pos(a),q=pos(b),dx=q[0]-p[0],dy=q[1]-p[1],d=Math.sqrt(dx*dx+dy*dy),ux=dx/d,uy=dy/d;
+    var sx=p[0]+ux*9,sy=p[1]+uy*9,ex=q[0]-ux*11,ey=q[1]-uy*11,mx=(sx+ex)/2-uy*(14+k*6),my=(sy+ey)/2+ux*(14+k*6);
+    S("path",{d:"M"+sx+","+sy+" Q"+mx+","+my+" "+ex+","+ey,fill:"none",stroke:"#000","stroke-width":2,"marker-end":"url(#arrt1Svg)"},bottom);}
+  function drawStage(){clear(bottom);var st=Math.min(stage,2);
+    for(var y=0;y<GR;y++)for(var x=0;x<GC;x++){var id=y*GC+x,h=hotIds.indexOf(id)>=0;
+      S("rect",{x:gx+x*gc+1,y:gy+y*gc+1,width:gc-2,height:gc-2,fill:h?"#fff":"#fff",stroke:h?"#000":"#ddd","stroke-width":h?2.5:1},bottom);
+      T(String(id),{x:gx+x*gc+5,y:gy+y*gc+15,"font-size":12,fill:h?"#000":"#bbb"},bottom);}
+    var P=parents[st];
+    hotIds.forEach(function(id){var p=pos(id),root=P[id]===id;S("circle",{cx:p[0],cy:p[1]+4,r:7,fill:root?"#000":"#fff",stroke:"#000","stroke-width":2},bottom);});
+    var k=0;hotIds.forEach(function(id){if(P[id]!==id)arrow(id,P[id],(k++)%2);});
+    T("filled dot = root",{x:gx,y:gy+GR*gc+20,"font-size":14,fill:"#555"},bottom);
+    var tx=424,ty=385,cw=70;
+    T("block",{x:tx,y:ty+22,"font-size":15,"font-weight":700},bottom);T(stage>=2?"label":"parent",{x:tx,y:ty+58,"font-size":15,"font-weight":700},bottom);
+    hotIds.forEach(function(id,i){var X=tx+80+i*cw;
+      S("rect",{x:X,y:ty,width:cw-6,height:32,fill:"#fff",stroke:"#000"},bottom);T(String(id),{x:X+(cw-6)/2,y:ty+22,"font-size":16,"text-anchor":"middle"},bottom);
+      var root=P[id]===id;S("rect",{x:X,y:ty+36,width:cw-6,height:32,fill:root?"#000":"#fff",stroke:"#000"},bottom);
+      T(String(P[id]),{x:X+(cw-6)/2,y:ty+58,"font-size":16,"text-anchor":"middle","font-weight":700,fill:root?"#fff":"#000"},bottom);});
+    if(stage>=3){var order=[[29,30],[9,18],[9,9],[29,37],[9,11],[9,19],[29,29],[9,10]],sorted=order.slice().sort(function(a,b){return a[0]-b[0]||a[1]-b[1];});
+      function pairs(list,y,title){T(title,{x:tx,y:y+22,"font-size":15,"font-weight":700},bottom);list.forEach(function(p,i){var X=tx+80+i*cw,dark=p[0]===9;
+        S("rect",{x:X,y:y,width:cw-6,height:32,fill:dark?"#000":"#fff",stroke:"#000"},bottom);T(p[0]+", "+p[1],{x:X+(cw-6)/2,y:y+21,"font-size":14,"text-anchor":"middle",fill:dark?"#fff":"#000"},bottom);});}
+      if(stage===3){pairs(order,ty+100,"thread");pairs(sorted,ty+150,"sorted");}
+      else{pairs(sorted,ty+100,"sorted");
+        var rows=[["label","size","box (x, y)","particles"],["9","5","1..3, 1..2","38"],["29","3","5..6, 3..4","21"]];
+        rows.forEach(function(rw,j){var Y=ty+160+j*32;if(j===0)S("rect",{x:tx,y:Y-21,width:636,height:30,fill:"#000"},bottom);else S("line",{x1:tx,y1:Y+10,x2:tx+636,y2:Y+10,stroke:"#bbb"},bottom);
+          var xs=[tx+8,tx+110,tx+220,tx+420];rw.forEach(function(v,i){T(v,{x:xs[i],y:Y,"font-size":16,fill:j===0?"#fff":"#000","font-weight":j===0?700:400},bottom);});});}}
+    T((stage+1)+" / 5   "+caps[stage],{x:20,y:668,"font-size":17},bottom);
+    for(var d=0;d<5;d++){var c=S("circle",{cx:930+d*30,cy:357,r:8,fill:d===stage?"#000":"#fff",stroke:"#000","stroke-width":2,style:"cursor:pointer"},bottom);(function(d){c.addEventListener("click",function(){stage=d;drawStage();restart();});})(d);}
+  }
+  function restart(){if(stTimer)clearInterval(stTimer);stTimer=setInterval(function(){stage=(stage+1)%5;drawStage();},3600);}
+  drawStage();
+  hooks[3]={enter:function(){t0=null;if(!raf)raf=requestAnimationFrame(frame);restart();},leave:function(){if(raf)cancelAnimationFrame(raf);raf=null;if(stTimer)clearInterval(stTimer);stTimer=null;}};
+})();
+
+/* ---------------- slide 5: task 2 ---------------- */
+(function(){
+  var svg=document.getElementById("t2Svg"),C=24,R=12,cs=40,ox=10,oy=40,step=0,timer=null;
+  function rect(c0,c1,r0,r1,list){for(var r=r0;r<=r1;r++)for(var c=c0;c<=c1;c++)list.push(r*C+c);}
+  var before=[];rect(2,4,2,4,before);before.push(3*C+5);rect(6,8,2,4,before);       /* dumbbell */
+  rect(11,13,2,3,before);rect(15,17,2,3,before);                                     /* two close regions */
+  rect(2,5,8,9,before);rect(10,12,8,8,before);rect(10,10,9,10,before);rect(19,22,6,9,before);rect(16,16,8,10,before);
+  var coldC=3*C+5,hotC=2*C+14;
+  var hb=new Array(C*R).fill(false);before.forEach(function(i){hb[i]=true;});
+  var ha=hb.slice();ha[coldC]=false;ha[hotC]=true;
+  var LB=labelGrid(hb,C,R),LA=labelGrid(ha,C,R);
+  var touched={};touched[LB.lab[coldC]]=1;[hotC-1,hotC+1,hotC-C,hotC+C].forEach(function(n){if(LB.lab[n]>=0)touched[LB.lab[n]]=1;});
+  var W=0;Object.keys(touched).forEach(function(l){W+=LB.regs[l].cells.length;});W+=1;
+  var caps=["Before: "+Object.keys(LB.regs).length+" regions, each named by its smallest block id.",
+    "Change found: a bridge block turns cold (X) and a gap block turns hot (+).",
+    "Check only the touched regions (striped): "+W+" of "+(C*R)+" blocks. The other regions are skipped and keep their labels. B2 redoes all "+(C*R)+".",
+    "After: losing the bridge split one region into two. The new block merged two regions into one. Untouched labels did not change."];
+  function box(q,thick,tag,dash){var x0=ox+q.c0*cs-5,y0=oy+q.r0*cs-5,w=(q.c1-q.c0+1)*cs+10,h=(q.r1-q.r0+1)*cs+10;
+    S("rect",{x:x0,y:y0,width:w,height:h,fill:"none",stroke:"#000","stroke-width":thick,"stroke-dasharray":dash||"none"},svg);
+    var tw=tag.length*7.8+10;S("rect",{x:x0,y:y0-21,width:tw,height:20,fill:thick>2?"#000":"#fff",stroke:"#000"},svg);
+    T(tag,{x:x0+5,y:y0-6,"font-size":13,"font-weight":700,fill:thick>2?"#fff":"#000"},svg);}
+  function draw(){clear(svg);defs(svg);
+    var useA=step===3,L=useA?LA:LB,hot=useA?ha:hb;
+    T("Grid of blocks",{x:ox,y:16,"font-size":15,fill:"#555"},svg);
+    for(var r=0;r<R;r++)for(var c=0;c<C;c++){var i=r*C+c,h=hot[i],fill="#fff",stroke="#e2e2e2";
+      if(h){fill="#000";stroke="#000";
+        if(step===2){var t=touched[LB.lab[i]];fill=t?"url(#hatcht2Svg)":"#b3b3b3";stroke=t?"#000":"#b3b3b3";}}
+      if(step===2&&i===hotC){fill="url(#hatcht2Svg)";stroke="#000";}
+      S("rect",{x:ox+c*cs+1,y:oy+r*cs+1,width:cs-2,height:cs-2,fill:fill,stroke:stroke,"stroke-width":1.5},svg);}
+    if(step===1||step===2){var cx=ox+(coldC%C)*cs,cy=oy+Math.floor(coldC/C)*cs;
+      S("rect",{x:cx+1,y:cy+1,width:cs-2,height:cs-2,fill:"#fff",stroke:"#000","stroke-width":3},svg);
+      S("path",{d:"M"+(cx+9)+","+(cy+9)+" L"+(cx+cs-9)+","+(cy+cs-9)+" M"+(cx+cs-9)+","+(cy+9)+" L"+(cx+9)+","+(cy+cs-9),stroke:"#000","stroke-width":4},svg);
+      var hx=ox+(hotC%C)*cs,hy=oy+Math.floor(hotC/C)*cs;
+      if(step===1)S("rect",{x:hx+1,y:hy+1,width:cs-2,height:cs-2,fill:"#000"},svg);
+      S("rect",{x:hx+1,y:hy+1,width:cs-2,height:cs-2,fill:"none",stroke:"#000","stroke-width":3},svg);
+      S("path",{d:"M"+(hx+cs/2)+","+(hy+9)+" V"+(hy+cs-9)+" M"+(hx+9)+","+(hy+cs/2)+" H"+(hx+cs-9),stroke:step===1?"#fff":"#000","stroke-width":5},svg);}
+    var newL={};if(step===3){Object.keys(LA.regs).forEach(function(l){if(!LB.regs[l]||LB.regs[l].cells.length!==LA.regs[l].cells.length)newL[l]=1;});}
+    Object.keys(L.regs).forEach(function(l){var q=L.regs[l];
+      if(step===2){box(q,touched[l]?4:1.4,"label "+l+(touched[l]?"  CHECK":"  KEEP"),touched[l]?null:"6 4");}
+      else if(step===3){box(q,newL[l]?4:1.4,"label "+l+(newL[l]?"  NEW LABEL":""),newL[l]?null:"6 4");}
+      else box(q,1.4,"label "+l,"6 4");});
+    document.getElementById("t2Cap").textContent=caps[step];
+    document.getElementById("t2StepTxt").textContent="Step "+(step+1)+" of 4";}
+  function set(s){step=(s+4)%4;draw();}
+  function stop(){if(timer){clearInterval(timer);timer=null;}document.getElementById("t2Play").textContent="Play";}
+  document.getElementById("t2Prev").onclick=function(){stop();set(step-1);};
+  document.getElementById("t2Next").onclick=function(){stop();set(step+1);};
+  document.getElementById("t2Play").onclick=function(){if(timer){stop();return;}this.textContent="Pause";timer=setInterval(function(){set(step+1);},2600);};
+  hooks[4]={leave:stop};draw();
+})();
+
+/* ---------------- slide 6: task 3 cache ---------------- */
+(function(){
+  var svg=document.getElementById("t3Svg");defs(svg);
+  var PC=8,PR=6,N=PC*PR,ts=52,gap=4,cx0=10,cy0=56,gx0=622,gy0=56;
+  var K=12,policy="lru",slots=[],where={},last={},act={},dirty={},tick=0,st={req:0,hit:0,inn:0,wb:0},timer=null,running=true;
+  T("CPU memory: every page",{x:cx0,y:30,"font-size":19,"font-weight":700},svg);
+  T("GPU memory: fixed slots",{x:gx0,y:30,"font-size":19,"font-weight":700},svg);
+  var base=S("g",null,svg),layer=S("g",null,svg),fly=S("g",null,svg);
+  function cpos(p){return [cx0+(p%PC)*(ts+gap),cy0+Math.floor(p/PC)*(ts+gap)];}
+  function gpos(s){return [gx0+(s%PC)*(ts+gap),gy0+Math.floor(s/PC)*(ts+gap)];}
+  /* arrows between the two memories */
+  S("line",{x1:470,y1:170,x2:606,y2:170,stroke:"#000","stroke-width":3,"marker-end":"url(#arrt3Svg)"},svg);
+  T("copy page in",{x:538,y:160,"font-size":14,"text-anchor":"middle"},svg);
+  S("line",{x1:606,y1:250,x2:470,y2:250,stroke:"#000","stroke-width":3,"marker-end":"url(#arrt3Svg)","stroke-dasharray":"8 5"},svg);
+  T("write back",{x:538,y:240,"font-size":14,"text-anchor":"middle"},svg);T("if changed",{x:538,y:272,"font-size":14,"text-anchor":"middle"},svg);
+  var stats=S("g",null,svg);
+  function hotspots(t){var a=t*0.11;var x=cx0+224+175*Math.sin(a),y=cy0+160+100*Math.sin(2*a+0.6);return [{x:x,y:y,r:48},{x:x+44,y:y+22,r:34},{x:x-30,y:y+38,r:28}];}
+  function requested(t){var hs=hotspots(t),out={};
+    for(var p=0;p<N;p++){var q=cpos(p);hs.forEach(function(h){var nx=Math.max(q[0],Math.min(h.x,q[0]+ts)),ny=Math.max(q[1],Math.min(h.y,q[1]+ts));if((nx-h.x)*(nx-h.x)+(ny-h.y)*(ny-h.y)<h.r*h.r*0.8)out[p]=1;});}
+    return Object.keys(out).map(Number);}
+  function reset(){slots=[];for(var i=0;i<K;i++)slots.push(-1);where={};last={};act={};dirty={};tick=0;st={req:0,hit:0,inn:0,wb:0};clear(fly);draw([]);}
+  function draw(req){clear(base);clear(layer);
+    for(var p0=0;p0<N;p0++){var q0=cpos(p0);S("rect",{x:q0[0],y:q0[1],width:ts,height:ts,fill:"#fff"},base);}
+    hotspots(tick).forEach(function(h){S("circle",{cx:h.x,cy:h.y,r:h.r*0.82,fill:"#000"},base);});
+    for(var p=0;p<N;p++){var q=cpos(p),on=where[p]!==undefined;
+      S("rect",{x:q[0],y:q[1],width:ts,height:ts,fill:"none",stroke:"#000","stroke-width":req.indexOf(p)>=0?4:1.2},base);
+      S("rect",{x:q[0]+3,y:q[1]+3,width:20,height:15,fill:"#fff"},base);T(String(p),{x:q[0]+5,y:q[1]+15,"font-size":12,fill:"#444"},base);
+      if(on)S("polygon",{points:(q[0]+ts-16)+","+(q[1])+" "+(q[0]+ts)+","+q[1]+" "+(q[0]+ts)+","+(q[1]+16),fill:"#000"},base);}
+    for(var s=0;s<K;s++){var g=gpos(s),pg=slots[s];
+      S("rect",{x:g[0],y:g[1],width:ts,height:ts,fill:pg>=0?"#000":"#fff",stroke:"#000","stroke-width":1.5,"stroke-dasharray":pg>=0?"none":"4 3"},layer);
+      if(pg>=0){T(String(pg),{x:g[0]+ts/2,y:g[1]+ts/2+7,"font-size":20,"font-weight":700,fill:"#fff","text-anchor":"middle"},layer);
+        if(dirty[pg])S("circle",{cx:g[0]+ts-9,cy:g[1]+9,r:5,fill:"#fff"},layer);
+        if(req.indexOf(pg)>=0)S("rect",{x:g[0]-4,y:g[1]-4,width:ts+8,height:ts+8,fill:"none",stroke:"#000","stroke-width":3},layer);}}
+    if(K<N){T("Slots: "+K+" of "+N+" pages",{x:gx0,y:gy0+Math.ceil(K/PC)*(ts+gap)+22,"font-size":15,fill:"#555"},layer);}
+    clear(stats);var y=420;
+    var hr=st.req?Math.round(100*st.hit/st.req):0;
+    [["Page requests",st.req],["Hits",st.hit],["Hit rate",hr+"%"],["Copied in",st.inn],["Written back",st.wb]].forEach(function(kv,i){var X=10+i*214;
+      T(kv[0],{x:X,y:y,"font-size":14,fill:"#555","font-weight":700},stats);T(String(kv[1]),{x:X,y:y+40,"font-size":36,"font-weight":700},stats);});
+    S("circle",{cx:22,cy:500,r:16,fill:"#000"},stats);T("hot region moving over the grid",{x:46,y:506,"font-size":15},stats);
+    S("rect",{x:330,y:488,width:24,height:24,fill:"#fff",stroke:"#000","stroke-width":3.5},stats);T("page the region needs now",{x:362,y:506,"font-size":15},stats);
+    S("rect",{x:600,y:488,width:24,height:24,fill:"#000"},stats);S("circle",{cx:615,cy:497,r:4,fill:"#fff"},stats);T("dot: page changed on GPU",{x:632,y:506,"font-size":15},stats);
+    S("polygon",{points:"850,488 868,488 868,506",fill:"#000"},stats);T("corner: copy is on GPU",{x:876,y:506,"font-size":15},stats);
+    T("The CPU joins regions that cross page edges at every step.",{x:10,y:548,"font-size":15,fill:"#555"},stats);}
+  function flight(a,b,label,delay){var r=S("rect",{x:a[0],y:a[1],width:ts,height:ts,fill:"#000",stroke:"#fff"},fly),t=T(String(label),{x:a[0]+ts/2,y:a[1]+ts/2+7,"font-size":20,"font-weight":700,fill:"#fff","text-anchor":"middle"},fly);
+    var start=null,dur=480;function f(ts2){if(start===null)start=ts2;var k=Math.min(1,Math.max(0,(ts2-start-delay)/dur));k=k*k*(3-2*k);
+      var x=a[0]+(b[0]-a[0])*k,y=a[1]+(b[1]-a[1])*k;r.setAttribute("x",x);r.setAttribute("y",y);t.setAttribute("x",x+ts/2);t.setAttribute("y",y+ts/2+7);
+      if(ts2-start<dur+delay)requestAnimationFrame(f);else{fly.removeChild(r);fly.removeChild(t);}}requestAnimationFrame(f);}
+  function step(){tick++;var req=requested(tick),d=0;
+    Object.keys(act).forEach(function(p){act[p]*=0.7;});
+    req.forEach(function(p){act[p]=(act[p]||0)+1;});
+    req.forEach(function(p){st.req++;last[p]=tick;
+      if(where[p]!==undefined){st.hit++;dirty[p]=true;return;}
+      var s=slots.indexOf(-1);
+      if(s<0){var best=-1,bv=1e18;for(var i=0;i<K;i++){var q=slots[i];if(req.indexOf(q)>=0)continue;
+          var v=policy==="lru"?last[q]:(act[q]||0)*1000+last[q]/1e6;if(v<bv){bv=v;best=i;}}
+        if(best<0){return;}s=best;var old=slots[s];
+        if(dirty[old]){st.wb++;flight(gpos(s),cpos(old),old,d);d+=120;}
+        delete where[old];dirty[old]=false;}
+      slots[s]=p;where[p]=s;dirty[p]=true;st.inn++;flight(cpos(p),gpos(s),p,d);d+=120;});
+    draw(req);}
+  function play(){if(timer)clearInterval(timer);timer=setInterval(step,950);running=true;document.getElementById("t3Play").textContent="Pause";}
+  function pause(){if(timer)clearInterval(timer);timer=null;running=false;document.getElementById("t3Play").textContent="Play";}
+  [].forEach.call(document.querySelectorAll("#s6 [data-b]"),function(b){b.onclick=function(){[].forEach.call(document.querySelectorAll("#s6 [data-b]"),function(x){x.classList.remove("on");});b.classList.add("on");K=+b.getAttribute("data-b");reset();};});
+  [].forEach.call(document.querySelectorAll("#s6 [data-p]"),function(b){b.onclick=function(){[].forEach.call(document.querySelectorAll("#s6 [data-p]"),function(x){x.classList.remove("on");});b.classList.add("on");policy=b.getAttribute("data-p");reset();};});
+  document.getElementById("t3Play").onclick=function(){if(running)pause();else play();};
+  document.getElementById("t3Reset").onclick=function(){reset();};
+  reset();
+  hooks[5]={enter:function(){if(running)play();},leave:function(){if(timer)clearInterval(timer);timer=null;}};
+  window.__t3={step:step,stats:function(){return st;},setK:function(k){K=k;reset();},setP:function(p){policy=p;reset();}};
+})();
+
+/* ---------------- slide 7: task 4 queries ---------------- */
+(function(){
+  var svg=document.getElementById("t4Svg");defs(svg);
+  var C=30,R=13,cs=28,ox=10,oy=58,win={c0:11,c1:18,r0:3,r1:8},mode="full",raf=null,t0=null;
+  var hot=new Array(C*R).fill(false);function put(c0,c1,r0,r1){for(var r=r0;r<=r1;r++)for(var c=c0;c<=c1;c++)hot[r*C+c]=true;}
+  put(13,15,4,5);put(14,14,6,6);put(17,20,7,7);put(19,20,8,8);
+  put(8,8,4,9);put(8,21,10,10);put(21,21,9,10);   /* L shape around the window: its box overlaps, its blocks do not */
+  put(1,3,1,2);put(24,27,2,3);put(26,26,4,4);put(2,4,11,12);put(25,28,9,11);put(23,23,6,7);
+  var L=labelGrid(hot,C,R),labels=Object.keys(L.regs).map(Number);
+  function inWin(i){var r=Math.floor(i/C),c=i%C;return c>=win.c0&&c<=win.c1&&r>=win.r0&&r<=win.r1;}
+  function boxHit(q){return !(q.c1<win.c0||q.c0>win.c1||q.r1<win.r0||q.r0>win.r1);}
+  var found=labels.filter(function(l){return L.regs[l].cells.some(inWin);});
+  var boxOnly=labels.filter(function(l){return boxHit(L.regs[l])&&found.indexOf(l)<0;});
+  var g=S("g",null,svg),over=S("g",null,svg),rects=[];
+  for(var i=0;i<C*R;i++){rects.push(S("rect",{x:ox+(i%C)*cs+1,y:oy+Math.floor(i/C)*cs+1,width:cs-2,height:cs-2},g));}
+  var info=T("",{x:ox,y:oy+R*cs+34,"font-size":20,"font-weight":700},svg),info2=T("",{x:ox,y:oy+R*cs+60,"font-size":16},svg);
+  function paint(checked){for(var i=0;i<C*R;i++){var h=hot[i],c=checked[i];rects[i].setAttribute("fill",h?"#000":(c?"#d4d4d4":"#fff"));rects[i].setAttribute("stroke",h?"#000":(c?"#d4d4d4":"#e6e6e6"));}}
+  function frame(ts){if(t0===null)t0=ts;var e=(ts-t0)/1000;clear(over);var checked=new Array(C*R).fill(false),n=0;
+    S("rect",{x:ox+win.c0*cs-3,y:oy+win.r0*cs-3,width:(win.c1-win.c0+1)*cs+6,height:(win.r1-win.r0+1)*cs+6,fill:"none",stroke:"#000","stroke-width":4},over);
+    T("query window",{x:ox+win.c0*cs,y:oy+win.r0*cs-10,"font-size":15,"font-weight":700},over);
+    var done=false;
+    if(mode==="full"){n=Math.min(C*R,Math.floor(e/3.2*C*R));for(var i=0;i<n;i++)checked[i]=true;done=n>=C*R;
+      info.textContent="Full scan: checked "+n+" of "+(C*R)+" blocks";info2.textContent="Reads every block in the grid, even far from the window.";}
+    else if(mode==="sub"){var cells=[];for(var i2=0;i2<C*R;i2++)if(inWin(i2))cells.push(i2);n=Math.min(cells.length,Math.floor(e/1.2*cells.length));for(var j=0;j<n;j++)checked[cells[j]]=true;done=n>=cells.length;
+      info.textContent="Sub-window scan: checked "+n+" of "+(C*R)+" blocks";info2.textContent="Reads only the blocks inside the window.";}
+    else{var k=Math.min(labels.length,Math.floor(e/2.2*labels.length));
+      labels.forEach(function(l,idx){var q=L.regs[l];if(idx>=k)return;var hit=boxHit(q);
+        S("rect",{x:ox+q.c0*cs-4,y:oy+q.r0*cs-4,width:(q.c1-q.c0+1)*cs+8,height:(q.r1-q.r0+1)*cs+8,fill:"none",stroke:"#000","stroke-width":hit?3:1.2,"stroke-dasharray":hit?"10 5":"3 4"},over);});
+      var phase2=e>2.6,bc=0;
+      if(phase2){labels.forEach(function(l){var q=L.regs[l];if(!boxHit(q))return;bc+=q.cells.length;var ok=found.indexOf(l)>=0;
+        var x0=ox+q.c0*cs-4,y0=oy+q.r0*cs-4,tag=ok?"FOUND":"BOX ONLY: NO BLOCK INSIDE";
+        S("rect",{x:x0,y:y0+(q.r1-q.r0+1)*cs+8,width:tag.length*9.6+12,height:21,fill:ok?"#000":"#fff",stroke:"#000"},over);
+        T(tag,{x:x0+5,y:y0+(q.r1-q.r0+1)*cs+24,"font-size":13,"font-weight":700,fill:ok?"#fff":"#000"},over);});}
+      info.textContent=phase2?"Region list: "+labels.length+" boxes checked, then "+bc+" real blocks of "+(found.length+boxOnly.length)+" regions":"Region list: checking box "+k+" of "+labels.length;
+      info2.textContent=phase2?"Found "+found.length+" regions. A box can overlap the window with no block inside, so we check the real blocks too.":"First test each region's box against the window.";done=e>6;}
+    paint(checked);
+    if(done&&e>(mode==="list"?9:5.5))t0=ts;
+    raf=requestAnimationFrame(frame);}
+  [].forEach.call(document.querySelectorAll("#s7 [data-q]"),function(b){b.onclick=function(){[].forEach.call(document.querySelectorAll("#s7 [data-q]"),function(x){x.classList.remove("on");});b.classList.add("on");mode=b.getAttribute("data-q");t0=null;};});
+  /* tracking strip */
+  var ty=528,tg=S("g",null,svg);
+  T("Tracking between step t and step t + 1",{x:ox,y:ty-8,"font-size":17,"font-weight":700},tg);
+  var mini=[{name:"Split",a:[[1,1],[2,1],[3,1],[4,1],[5,1],[1,2],[2,2],[4,2],[5,2]],b:[[1,1],[2,1],[1,2],[2,2],[5,1],[4,2],[5,2],[4,1]],txt:"1 old shares blocks with 2 new"},
+    {name:"Merge",a:[[1,1],[2,1],[5,1],[6,1],[1,2],[5,2]],b:[[1,1],[2,1],[3,1],[4,1],[5,1],[1,2],[5,2]],txt:"2 old share blocks with 1 new"},
+    {name:"Birth",a:[[1,1],[2,1]],b:[[1,1],[2,1],[5,2],[6,2],[5,3]],txt:"new region shares no block"},
+    {name:"Death",a:[[1,1],[2,1],[5,2],[6,2]],b:[[1,1],[2,1]],txt:"old region shares no block"}];
+  mini.forEach(function(m,k){var X=ox+k*270,Y=ty+4,c=20;
+    T(m.name,{x:X,y:Y+16,"font-size":16,"font-weight":700},tg);
+    for(var r=0;r<4;r++)for(var q=0;q<8;q++)S("rect",{x:X+q*c,y:Y+24+r*c,width:c,height:c,fill:"#fff",stroke:"#eee"},tg);
+    m.a.forEach(function(p){S("rect",{x:X+p[0]*c+1,y:Y+24+p[1]*c+1,width:c-2,height:c-2,fill:"#b0b0b0"},tg);});
+    m.b.forEach(function(p){S("rect",{x:X+p[0]*c+2,y:Y+24+p[1]*c+2,width:c-4,height:c-4,fill:"none",stroke:"#000","stroke-width":2.5},tg);});
+    T(m.txt,{x:X,y:Y+122,"font-size":14,fill:"#333"},tg);});
+  S("rect",{x:ox+870,y:ty-22,width:16,height:16,fill:"#b0b0b0"},tg);T("step t",{x:ox+892,y:ty-9,"font-size":14},tg);
+  S("rect",{x:ox+960,y:ty-22,width:16,height:16,fill:"none",stroke:"#000","stroke-width":2.5},tg);T("step t + 1",{x:ox+982,y:ty-9,"font-size":14},tg);
+  hooks[6]={enter:function(){t0=null;if(!raf)raf=requestAnimationFrame(frame);},leave:function(){if(raf)cancelAnimationFrame(raf);raf=null;}};
+  window.__t4={found:found,boxOnly:boxOnly,labels:labels};
+})();
+
+/* ---------------- slide 8: tools pipeline ---------------- */
+(function(){
+  var svg=document.getElementById("t5Svg");defs(svg);
+  function node(x,y,w,h,title,lines,gpu){S("rect",{x:x,y:y,width:w,height:h,fill:gpu?"#000":"#fff",stroke:"#000","stroke-width":2.5},svg);
+    T(title,{x:x+16,y:y+32,"font-size":20,"font-weight":700,fill:gpu?"#fff":"#000"},svg);
+    lines.forEach(function(l,i){T(l,{x:x+16,y:y+60+i*24,"font-size":16,fill:gpu?"#fff":"#222"},svg);});}
+  function arr(x1,y1,x2,y2){S("line",{x1:x1,y1:y1,x2:x2,y2:y2,stroke:"#000","stroke-width":3,"marker-end":"url(#arrt5Svg)"},svg);}
+  var w=300,h=118;
+  node(10,20,w,h,"WarpX 26.10",["laser wakefield run","64 x 64 x 512 mesh, 1000 steps"],false);
+  node(390,20,w,h,"openPMD files",["101 snapshots","electron positions, energy"],false);
+  node(770,20,w,h,"C++ host code",["read particles","pack and copy to GPU"],false);
+  node(770,210,w,h,"CUDA kernels",["bin particles into blocks","hot test, union-find join"],true);
+  node(390,210,w,h,"CUB",["radix sort by label","reduce by key"],true);
+  node(10,210,w,h,"Region list",["size, box, center, totals","kept on the GPU"],true);
+  node(10,400,w,h,"Queries",["full, sub-window, region list"],true);
+  node(390,400,w,h,"Tracking",["split, merge, birth, death"],false);
+  node(770,400,w,h,"Checks",["CTest: 19 CUDA targets","Compute Sanitizer: 0 errors"],false);
+  arr(314,79,382,79);arr(694,79,762,79);arr(920,142,920,200);arr(766,269,702,269);arr(386,269,322,269);arr(160,332,160,390);arr(314,459,382,459);
+  S("rect",{x:10,y:580,width:26,height:26,fill:"#000"},svg);T("runs on the GPU",{x:46,y:600,"font-size":17},svg);
+  S("rect",{x:250,y:580,width:26,height:26,fill:"#fff",stroke:"#000","stroke-width":2.5},svg);T("runs on the CPU",{x:286,y:600,"font-size":17},svg);
+  T("Every timed result is checked against the CPU reference.",{x:10,y:650,"font-size":17,fill:"#333"},svg);
+})();
+
+/* ---------------- start ---------------- */
+var start=parseInt((location.hash||"#1").slice(1),10);if(!(start>=1&&start<=slides.length))start=1;
+slides[0].classList.add("on");cur=0;go(start-1);
+window.__go=go;
+})();
+</script>
+</body>
+</html>
